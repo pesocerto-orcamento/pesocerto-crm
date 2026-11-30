@@ -535,6 +535,12 @@ table.t td .mb>i{display:block;height:100%}
       <input type="month" id="dMes" onchange="renderDash()">
       <select id="dVend" onchange="renderDash()"></select>
     </div>
+    <div class="panel hidden" id="receiptPanel">
+      <div class="dash-head"><h2>Previsão de recebimentos</h2>
+        <label>Data <input type="date" id="receiptDay" onchange="renderReceiptPanel()"></label></div>
+      <div class="kpis" id="receiptSummary"></div>
+      <div id="receiptRows"></div>
+    </div>
     <div class="kpis" id="dKpis"></div>
     <div class="panel">
       <div class="panel-t">🔽 Funil de vendas <small id="dConvSub"></small></div>
@@ -772,8 +778,8 @@ function reload(silencioso){
     if(silencioso&&$('modalRoot').innerHTML)return;   // não atrapalha quem está editando
     S.leads=(r.leads||[]).map(normalizeLead);
     if(silencioso&&S.leads.length>antes)toast('🆕 '+(S.leads.length-antes)+' lead(s) novo(s) chegaram');S.movs=r.movs||[];S.contatos=r.contatos||[];renderMetaDia();
-    fillVendSelects();renderBoard();if(S.view==='dash')renderDash();
     S.deliveryPlans=r.entregas||null;
+    fillVendSelects();renderBoard();if(S.view==='dash')renderDash();
     $('vbDelivery').classList.toggle('hidden',!S.deliveryPlans);
     if(S.view==='delivery')renderPilotDeliveries();
     S.orc=null;if(S.view==='prod')renderProd();
@@ -1728,6 +1734,7 @@ function openProd(k){
 
 // ================== DASHBOARD ==================
 function renderDash(){
+  renderReceiptPanel();
   var mv=$('dMes').value||todayStr().slice(0,7);
   var y=+mv.slice(0,4),m=+mv.slice(5,7);
   var ini=new Date(y,m-1,1),fim=new Date(y,m,1);
@@ -2096,7 +2103,42 @@ async function savePilotPlan(id,plan){
   }
   S.deliveryPlans[id]=result.plan;
   if(S.view==='delivery')renderPilotDeliveries();
+  if(S.view==='dash')renderReceiptPanel();
   return true;
+}
+function renderReceiptPanel(){
+  var panel=$('receiptPanel');
+  var available=isGestao()&&!!S.deliveryPlans;
+  panel.classList.toggle('hidden',!available);
+  if(!available)return;
+  var picker=$('receiptDay');
+  if(!picker.value)picker.value=pilotToday();
+  var day=picker.value, vendor=$('dVend').value;
+  var totals={expected:0,received:0,pending:0,late:0}, rows=[];
+  pilotEntries().forEach(function(entry){
+    if(!entry.plan||(vendor&&entry.lead['Vendedor']!==vendor))return;
+    var dueToday=0, receivedToday=0, pendingToday=0, late=0;
+    entry.plan.receipts.forEach(function(receipt){
+      var due=pilotDue(receipt,entry.plan), open=receipt.amount-receipt.paid;
+      if(due===day){dueToday+=receipt.amount;pendingToday+=open;}
+      if(receipt.paidDate===day)receivedToday+=receipt.paid;
+      if(due&&due<day)late+=open;
+    });
+    totals.expected+=dueToday;
+    totals.received+=receivedToday;
+    totals.pending+=pendingToday;
+    totals.late+=late;
+    if(dueToday||receivedToday||late)rows.push([
+      esc(entry.lead['Nome Cliente']),R$(dueToday/100),R$(receivedToday/100),R$(pendingToday/100),
+      R$(late/100),pilotEditButton(entry.lead,'Abrir venda')
+    ]);
+  });
+  var cards=[['Previsto no dia',totals.expected],['Recebido no dia',totals.received],
+    ['Falta receber no dia',totals.pending],['Em atraso',totals.late]];
+  $('receiptSummary').innerHTML=cards.map(function(card){
+    return '<div class="kpi"><div class="kpi-l">'+card[0]+'</div><div class="kpi-v">'+R$(card[1]/100)+'</div></div>';
+  }).join('');
+  $('receiptRows').innerHTML=pilotTable(['Cliente','Previsto','Recebido','Falta receber','Em atraso','Venda'],rows);
 }
 initLogin();
 </script>
