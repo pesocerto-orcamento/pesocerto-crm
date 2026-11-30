@@ -2079,9 +2079,12 @@ function renderPilotDeliveries(){
   for(var i=0;i<cells;i++){
     var key=date.toISOString().slice(0,10);
     var events=(byDay.get(key)||[]).map(function(entry){
-      var lead=entry.lead, name=esc(lead['Nome Cliente']), id=esc(lead['ID']);
+      var lead=entry.lead, items=parseItens(lead['Produto']);
+      var product=entry.plan.invoiceProduct||(items.length===1?items[0].d:items.length?'Produto a definir':'');
+      var name=esc([entry.plan.invoiceName||lead['Nome Cliente'],product,entry.plan.city||lead['Cidade']].filter(Boolean).join(' - '));
+      var id=esc(lead['ID']);
       var done=entry.plan.status==='Entregue', cancelled=entry.plan.status==='Cancelada';
-      var meta=[isGestao()?lead['Vendedor']:'',entry.plan.city||lead['Cidade']].filter(Boolean).join(' · ');
+      var meta=isGestao()?lead['Vendedor']:'';
       return '<div class="delivery-event'+(done?' done':cancelled?' cancelled':'')+'">'
         +'<button type="button" class="delivery-name" data-lead="'+id+'" onclick="openPilotPlan(this.dataset.lead)">'+name+'</button>'
         +(meta?'<small>'+esc(meta)+'</small>':'')
@@ -2123,6 +2126,13 @@ function openPilotPlan(id){
 function pilotPlanFields(lead){
   var plan=S.deliveryPlans[lead['ID']];
   var paid=pilotPaid(lead,plan);
+  var items=[...new Set(parseItens(lead['Produto']).map(function(item){return item.d;}))];
+  var selected=plan?.invoiceProduct||'';
+  if(selected&&!items.includes(selected))items.push(selected);
+  var productField=items.length>1?'<label>Produto mais caro<select id="pilotInvoiceProduct">'
+    +'<option value="">Selecione o produto</option>'+items.map(function(item){
+      return '<option value="'+esc(item)+'"'+(item===selected?' selected':'')+'>'+esc(item)+'</option>';
+    }).join('')+'</select></label>':'';
   var forecast=pilotForecast(plan);
   var methods=splitPag(lead['Forma Pagamento']);
   var closedDate=String(lead['Data Encerramento']||'').slice(0,10);
@@ -2134,7 +2144,9 @@ function pilotPlanFields(lead){
     +'<label>Previsão de recebimento<input id="pilotReceipt" type="date" value="'+esc(forecast)+'"></label>'
     +'<label>Pagamento<select id="pilotPaid">'
     +'<option value="no"'+(!paid?' selected':'')+'>A receber</option>'
-    +'<option value="yes"'+(paid?' selected':'')+'>Pago</option></select></label></div></section>';
+    +'<option value="yes"'+(paid?' selected':'')+'>Pago</option></select></label>'
+    +'<label>Nome da nota<input id="pilotInvoiceName" placeholder="'+esc(lead['Nome Cliente'])+'" value="'+esc(plan?.invoiceName)+'" maxlength="250"></label>'
+    +productField+'</div></section>';
 }
 function initPilotPlan(lead){
   $('pilotForm').dataset.version=S.deliveryPlans[lead['ID']]?.version||0;
@@ -2173,9 +2185,13 @@ function readPilotPlan(lead){
     toast('Informe a data de entrega ou uma previsão de recebimento.');
     return false;
   }
-  if(delivery===(old.date||'')&&!paymentChanged&&(!old.version||lead['Cidade']===old.city))return null;
+  var invoiceName=$('pilotInvoiceName').value.trim();
+  var invoiceProduct=$('pilotInvoiceProduct')?.value||old.invoiceProduct||'';
+  if($('pilotInvoiceProduct'))invoiceProduct=$('pilotInvoiceProduct').value;
+  if(delivery===(old.date||'')&&!paymentChanged&&invoiceName===(old.invoiceName||'')&&
+    invoiceProduct===(old.invoiceProduct||'')&&(!old.version||lead['Cidade']===old.city))return null;
   return {date:delivery,city:lead['Cidade'],route:old.route||'',address:old.address||'',
-    status:old.status||'Agendada',receipts:receipts};
+    status:old.status||'Agendada',receipts:receipts,invoiceName:invoiceName,invoiceProduct:invoiceProduct};
 }
 async function savePilotPlan(id,plan){
   var result=await api('salvarEntregaCRM',{id:id,version:Number($('pilotForm')?.dataset.version||0),plan:plan});
