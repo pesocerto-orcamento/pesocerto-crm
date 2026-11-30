@@ -408,6 +408,20 @@ table.t td .mb>i{display:block;height:100%}
 
 #pilotForm label { display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px; }
 #pilotForm input, #pilotForm select { min-width: 0; padding: 8px; border: 1px solid #aebbc9; border-radius: 6px; }
+
+.delivery-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));min-width:700px;border-top:1px solid var(--border);border-left:1px solid var(--border)}
+.delivery-day,.delivery-weekday{border-bottom:1px solid var(--border);border-right:1px solid var(--border);padding:8px}
+.delivery-weekday{text-align:center;font-size:12px;font-weight:800;color:var(--text2)}
+.delivery-day{min-height:106px;background:var(--white)}
+.delivery-day.outside{background:var(--bg2)}
+.delivery-day.today .delivery-number{background:var(--blue);color:#fff}
+.delivery-number{display:inline-grid;place-items:center;width:25px;height:25px;border-radius:50%;font-size:12px;font-weight:800}
+.delivery-event{margin-top:5px;padding:5px;background:var(--blue-g);border-radius:6px;border-left:3px solid var(--blue)}
+.delivery-event.done{background:var(--green-g);border-color:var(--green)}
+.delivery-event.cancelled{background:var(--bg2);border-color:var(--border-hi)}
+.delivery-event .delivery-name{display:block;border:0;background:transparent;color:var(--text);text-align:left;font-weight:800;overflow-wrap:anywhere;cursor:pointer}
+.delivery-event small{display:block;color:var(--text3);margin:3px 0}
+.delivery-event label{display:flex;align-items:center;gap:4px;font-size:11px;cursor:pointer}
 </style>
 </head>
 <body>
@@ -525,9 +539,16 @@ table.t td .mb>i{display:block;height:100%}
 
   <!-- DASHBOARD -->
   <div id="deliveryView" class="hidden"><div class="dash">
-    <div class="dash-head"><h2>Entregas</h2><label>Filtrar por data
-      <input type="date" id="pilotDeliveryDate" onchange="renderPilotDeliveries()"></label></div>
-    <div class="panel" id="pilotDeliveryRows"></div>
+    <div class="dash-head"><h2>Entregas</h2>
+      <button type="button" class="btn" aria-label="Mês anterior" onclick="shiftDeliveryMonth(-1)">‹</button>
+      <label>Mês <input type="month" id="pilotDeliveryMonth" onchange="renderPilotDeliveries()"></label>
+      <button type="button" class="btn" aria-label="Próximo mês" onclick="shiftDeliveryMonth(1)">›</button>
+      <button type="button" class="btn" onclick="shiftDeliveryMonth(0)">Hoje</button>
+    </div>
+    <div class="panel" style="overflow-x:auto" id="pilotDeliveryCalendar"></div>
+    <details class="panel"><summary id="pilotUnscheduledLabel">Vendas sem previsão de entrega</summary>
+      <div id="pilotDeliveryRows"></div>
+    </details>
   </div></div>
   <div id="dashView" class="hidden"><div class="dash">
     <div class="dash-head">
@@ -2023,19 +2044,77 @@ function pilotTable(headers,rows){
 function pilotEditButton(lead,label){
   return '<button class="btn" data-lead="'+esc(lead['ID'])+'" onclick="openPilotPlan(this.dataset.lead)">'+esc(label)+'</button>';
 }
+function shiftDeliveryMonth(offset){
+  var picker=$('pilotDeliveryMonth');
+  if(offset===0){picker.value=pilotToday().slice(0,7);}
+  else{
+    var parts=(picker.value||pilotToday().slice(0,7)).split('-').map(Number);
+    var date=new Date(Date.UTC(parts[0],parts[1]-1+offset,1));
+    picker.value=date.toISOString().slice(0,7);
+  }
+  renderPilotDeliveries();
+}
 function renderPilotDeliveries(){
-  var date=$('pilotDeliveryDate').value;
-  var entries=pilotEntries();
-  var rows=entries.filter(function(entry){
-    return !date || (entry.plan && entry.plan.date===date);
-  }).sort(function(a,b){
-    return (a.plan?.date||'9999').localeCompare(b.plan?.date||'9999');
-  }).map(function(entry){
-    var plan=entry.plan||{};
-    return [esc(entry.lead['Nome Cliente']),esc(plan.date||'Sem previsão'),esc(plan.city||entry.lead['Cidade']),
-      esc(pilotForecast(plan)||'—'),pilotPaid(entry.lead,plan)?'Pago':'A receber',pilotEditButton(entry.lead,plan.date?'Editar':'Agendar')];
+  var today=pilotToday(), picker=$('pilotDeliveryMonth');
+  if(!picker.value)picker.value=today.slice(0,7);
+  var month=picker.value, parts=month.split('-').map(Number);
+  var date=new Date(Date.UTC(parts[0],parts[1]-1,1));
+  var days=new Date(Date.UTC(parts[0],parts[1],0)).getUTCDate();
+  var offset=date.getUTCDay(), cells=Math.ceil((offset+days)/7)*7;
+  date.setUTCDate(1-offset);
+  var byDay=new Map(), unscheduled=[];
+  pilotEntries().forEach(function(entry){
+    if(!isGestao()&&entry.lead['Vendedor']!==S.user.nome)return;
+    if(!entry.plan?.date){
+      unscheduled.push([esc(entry.lead['Nome Cliente']),esc(entry.lead['Vendedor']),pilotEditButton(entry.lead,'Agendar')]);
+      return;
+    }
+    var key=entry.plan.date;
+    if(!byDay.has(key))byDay.set(key,[]);
+    byDay.get(key).push(entry);
   });
-  $('pilotDeliveryRows').innerHTML=pilotTable(['Cliente','Previsão de entrega','Cidade','Previsão de recebimento','Pagamento','Ação'],rows);
+  var grid=['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'].map(function(name){
+    return '<div class="delivery-weekday">'+name+'</div>';
+  });
+  for(var i=0;i<cells;i++){
+    var key=date.toISOString().slice(0,10);
+    var events=(byDay.get(key)||[]).map(function(entry){
+      var lead=entry.lead, name=esc(lead['Nome Cliente']), id=esc(lead['ID']);
+      var done=entry.plan.status==='Entregue', cancelled=entry.plan.status==='Cancelada';
+      var meta=[isGestao()?lead['Vendedor']:'',entry.plan.city||lead['Cidade']].filter(Boolean).join(' · ');
+      return '<div class="delivery-event'+(done?' done':cancelled?' cancelled':'')+'">'
+        +'<button type="button" class="delivery-name" data-lead="'+id+'" onclick="openPilotPlan(this.dataset.lead)">'+name+'</button>'
+        +(meta?'<small>'+esc(meta)+'</small>':'')
+        +(cancelled?'<small>Cancelada</small>':'<label><input type="checkbox" data-lead="'+id+'" aria-label="Entregue: '+name+'"'
+          +(done?' checked':'')+' onchange="togglePilotDelivery(this)"> Entregue</label>')+'</div>';
+    }).join('');
+    grid.push('<div class="delivery-day'+(key.slice(0,7)!==month?' outside':'')+(key===today?' today':'')+'">'
+      +'<span class="delivery-number" aria-label="'+key+'">'+date.getUTCDate()+'</span>'+events+'</div>');
+    date.setUTCDate(date.getUTCDate()+1);
+  }
+  $('pilotDeliveryCalendar').innerHTML='<div class="delivery-grid">'+grid.join('')+'</div>';
+  $('pilotUnscheduledLabel').textContent='Vendas sem previsão de entrega ('+unscheduled.length+')';
+  $('pilotDeliveryRows').innerHTML=pilotTable(['Cliente','Vendedor','Ação'],unscheduled);
+}
+async function togglePilotDelivery(input){
+  var id=input.dataset.lead, lead=getLead(id), plan=S.deliveryPlans[id];
+  if(!lead||!plan?.date||plan.status==='Cancelada'||(!isGestao()&&lead['Vendedor']!==S.user.nome)){
+    input.checked=!input.checked;
+    return;
+  }
+  var done=input.checked;
+  input.disabled=true;
+  var next=Object.assign({},plan,{status:done?'Entregue':'Agendada'});
+  var result=await api('salvarEntregaCRM',{id:id,version:plan.version,plan:next});
+  if(!result.ok){
+    input.checked=!done;
+    input.disabled=false;
+    if(result.conflict)reload();
+    return toast(result.error||'Não foi possível atualizar a entrega.');
+  }
+  S.deliveryPlans[id]=result.plan;
+  renderPilotDeliveries();
+  toast(done?'Entrega marcada como entregue.':'Entrega voltou para agendada.');
 }
 function openPilotPlan(id){
   openLead(id);
