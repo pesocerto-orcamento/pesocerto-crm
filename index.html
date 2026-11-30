@@ -2131,9 +2131,8 @@ function pilotPlanFields(lead){
   }
   return '<section id="pilotForm"><div class="sec-label">Previsão de entrega e recebimento</div><div class="grid2">'
     +'<label>Previsão de entrega<input id="pilotDelivery" type="date" value="'+esc(plan?.date)+'"></label>'
-    +'<label>Previsão de recebimento<input id="pilotReceipt" type="date" value="'+esc(forecast)+'"'+
-      (!isGestao()&&paid?' readonly':'')+'></label>'
-    +'<label>Pagamento<select id="pilotPaid"'+(!isGestao()?' disabled':'')+'>'
+    +'<label>Previsão de recebimento<input id="pilotReceipt" type="date" value="'+esc(forecast)+'"></label>'
+    +'<label>Pagamento<select id="pilotPaid">'
     +'<option value="no"'+(!paid?' selected':'')+'>A receber</option>'
     +'<option value="yes"'+(paid?' selected':'')+'>Pago</option></select></label></div></section>';
 }
