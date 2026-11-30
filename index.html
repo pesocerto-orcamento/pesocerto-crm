@@ -535,6 +535,10 @@ table.t td .mb>i{display:block;height:100%}
       <input type="month" id="dMes" onchange="renderDash()">
       <select id="dVend" onchange="renderDash()"></select>
     </div>
+    <div class="panel hidden" id="receiptMonthPanel">
+      <div class="panel-t">Valores a receber no mês <small id="receiptMonthTotal"></small></div>
+      <div style="overflow-x:auto"><div id="receiptMonthChart" style="min-width:660px"></div></div>
+    </div>
     <div class="panel hidden" id="receiptPanel">
       <div class="dash-head"><h2>Previsão de recebimentos</h2>
         <label>Data <input type="date" id="receiptDay" onchange="renderReceiptPanel()"></label></div>
@@ -1466,7 +1470,7 @@ function cumHover(){
   hit.addEventListener('mouseleave',function(){ln.setAttribute('opacity','0');dt.setAttribute('opacity','0');t.style.display='none';});
 }
 // barras verticais (vendas por semana)
-function colSVG(lbls,vals,tips,elId,fmt,minMax){
+function colSVG(lbls,vals,tips,elId,fmt,minMax,ariaLabel){
   var el=$(elId||'dWeeks'),cw=el.clientWidth||520,W=Math.max(300,cw),H=210,L=60,R=8,T=22,B=24,pw=W-L-R,ph=H-T-B;
   var mx=minMax?Math.max(minMax,niceMax(Math.max.apply(null,vals.concat([1])))):fmt?Math.max(4,Math.ceil(Math.max.apply(null,vals.concat([1]))/4)*4):niceMax(Math.max.apply(null,vals.concat([1]))),n=vals.length,slot=pw/n,bw=Math.min(56,slot*0.62),g='';
   function Y(v){return T+ph-(v/mx)*ph;}
@@ -1476,7 +1480,7 @@ function colSVG(lbls,vals,tips,elId,fmt,minMax){
       +(v?'<path d="M'+x+','+(T+ph)+' L'+x+','+(y+r)+' Q'+x+','+y+' '+(x+r)+','+y+' L'+(x+bw-r)+','+y+' Q'+(x+bw)+','+y+' '+(x+bw)+','+(y+r)+' L'+(x+bw)+','+(T+ph)+' Z" fill="'+VZ.s1+'"/>'
         +'<text x="'+(x+bw/2)+'" y="'+(y-6)+'" text-anchor="middle" class="ax lbl">'+(fmt?fmt(v):R$k(v).replace('R$ ',''))+'</text>':'')
       +'<text x="'+(x+bw/2)+'" y="'+(H-6)+'" text-anchor="middle" class="ax">'+lbls[i]+'</text></g>';});
-  return '<svg viewBox="0 0 '+W+' '+H+'" class="cum-svg" role="img" aria-label="Vendas por semana">'+g+'</svg>';
+  return '<svg viewBox="0 0 '+W+' '+H+'" class="cum-svg" role="img" aria-label="'+esc(ariaLabel||'Vendas por semana')+'">'+g+'</svg>';
 }
 // barras horizontais ranqueadas (uma cor só)
 function rankBars(items,cor,vazio){
@@ -1735,6 +1739,7 @@ function openProd(k){
 // ================== DASHBOARD ==================
 function renderDash(){
   renderReceiptPanel();
+  renderReceiptMonth();
   var mv=$('dMes').value||todayStr().slice(0,7);
   var y=+mv.slice(0,4),m=+mv.slice(5,7);
   var ini=new Date(y,m-1,1),fim=new Date(y,m,1);
@@ -2103,7 +2108,7 @@ async function savePilotPlan(id,plan){
   }
   S.deliveryPlans[id]=result.plan;
   if(S.view==='delivery')renderPilotDeliveries();
-  if(S.view==='dash')renderReceiptPanel();
+  if(S.view==='dash'){renderReceiptPanel();renderReceiptMonth();}
   return true;
 }
 function renderReceiptPanel(){
@@ -2139,6 +2144,37 @@ function renderReceiptPanel(){
     return '<div class="kpi"><div class="kpi-l">'+card[0]+'</div><div class="kpi-v">'+R$(card[1]/100)+'</div></div>';
   }).join('');
   $('receiptRows').innerHTML=pilotTable(['Cliente','Previsto','Recebido','Falta receber','Em atraso','Venda'],rows);
+}
+function renderReceiptMonth(){
+  var panel=$('receiptMonthPanel');
+  var available=isGestao()&&!!S.deliveryPlans;
+  panel.classList.toggle('hidden',!available);
+  if(!available)return;
+  var month=$('dMes').value||pilotToday().slice(0,7);
+  var parts=month.split('-').map(Number);
+  var days=new Date(parts[0],parts[1],0).getDate();
+  var totals=Array(days).fill(0);
+  var vendor=$('dVend').value;
+  pilotEntries().forEach(function(entry){
+    if(!entry.plan||(vendor&&entry.lead['Vendedor']!==vendor))return;
+    entry.plan.receipts.forEach(function(receipt){
+      var due=pilotDue(receipt,entry.plan);
+      if(due&&due.slice(0,7)===month)totals[Number(due.slice(8,10))-1]+=receipt.amount-receipt.paid;
+    });
+  });
+  var total=totals.reduce(function(sum,value){return sum+value;},0);
+  $('receiptMonthTotal').textContent=R$(total/100)+' em aberto';
+  var chart=$('receiptMonthChart');
+  if(!total){
+    chart.innerHTML='<p class="empty">Nenhum valor a receber com previsão neste mês.</p>';
+    return;
+  }
+  var labels=totals.map(function(value,i){return i%2===0||i===days-1?String(i+1):'';});
+  var tips=totals.map(function(value,i){
+    return '<b>'+String(i+1).padStart(2,'0')+'/'+month.slice(5,7)+'</b><br>'+R$(value/100)+' a receber';
+  });
+  chart.innerHTML=colSVG(labels,totals.map(function(value){return value/100;}),tips,
+    'receiptMonthChart',null,null,'Saldo a receber por dia do mês');
 }
 initLogin();
 </script>
