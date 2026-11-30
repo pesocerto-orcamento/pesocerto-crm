@@ -405,6 +405,12 @@ table.t td .mb>i{display:block;height:100%}
   .topbar img{height:28px}
   .hide-m{display:none}
 }
+
+#pilotForm label { display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px; }
+#pilotForm input, #pilotForm select { min-width: 0; padding: 8px; border: 1px solid #aebbc9; border-radius: 6px; }
+#pilotForm fieldset { min-width: 0; }
+#pilotReceiptTotals [aria-pressed="true"], #dashView .seg [aria-pressed="true"] { background: #14532d; color: white; }
+#pilotReceiptTotals .btn { margin-bottom: 5px; }
 </style>
 </head>
 <body>
@@ -430,6 +436,7 @@ table.t td .mb>i{display:block;height:100%}
     <div class="seg" id="viewSeg">
       <button class="on" id="vbKanban" onclick="setView('kanban')">📋 Funil</button>
       <button id="vbFollow" onclick="setView('follow')">📅 Follow-ups <span class="vb-n hidden" id="fuBadge">0</span></button>
+      <button class="hidden" id="vbDelivery" onclick="setView('delivery')">📦 Entregas</button>
       <button class="hidden" id="vbDash" onclick="setView('dash')">📊 Dashboard</button>
       <button class="hidden" id="vbProd" onclick="setView('prod')">📦 Produtos</button>
       <button id="vbGame" onclick="setView('game')">🏆 Metas</button>
@@ -520,7 +527,27 @@ table.t td .mb>i{display:block;height:100%}
   </div></div>
 
   <!-- DASHBOARD -->
+  <div id="deliveryView" class="hidden"><div class="dash">
+    <div class="dash-head"><h2>Entregas</h2><label>Filtrar por data
+      <input type="date" id="pilotDeliveryDate" onchange="renderPilotDeliveries()"></label></div>
+    <div class="panel" id="pilotDeliveryRows"></div>
+  </div></div>
   <div id="dashView" class="hidden"><div class="dash">
+    <div class="seg hidden" id="receiptTabs" aria-label="Seções do dashboard">
+      <button id="pilotCommercialTab" aria-pressed="true" onclick="pilotDashboard(false)">Comercial</button>
+      <button id="pilotReceivablesTab" aria-pressed="false" onclick="pilotDashboard(true)">Recebimentos</button>
+    </div>
+    <div id="pilotReceivables" class="hidden">
+      <div class="dash-head"><h2>Previsão de recebimentos</h2>
+        <label>Data <input type="date" id="pilotReceiptDate" onchange="renderPilotReceivables()"></label>
+        <label>Vendedor <select id="pilotReceiptVendor" onchange="renderPilotReceivables()"></select></label>
+        <label><input type="checkbox" id="pilotOnlyDelivery" onchange="renderPilotReceivables()"> Só cobranças na entrega</label>
+        <input type="hidden" id="pilotReceiptFilter" value="previsto">
+      </div>
+      <div class="panel" id="pilotReceiptTotals"></div>
+      <div class="panel" id="pilotReceiptRows"></div>
+    </div>
+    <div id="pilotCommercial">
     <div class="dash-head">
       <h2>📊 Dashboard Gerencial</h2>
       <input type="month" id="dMes" onchange="renderDash()">
@@ -556,7 +583,7 @@ table.t td .mb>i{display:block;height:100%}
     <div class="panel"><div class="panel-t">💳 Forma de pagamento e desconto <small>vendas fechadas no mês</small></div><div class="tbl-wrap"><table class="t" id="dPag"></table></div><div class="pp-hint" id="dPagNota" style="margin-top:8px"></div></div>
     <div class="panel"><div class="panel-t">🔁 Sequência de contatos — Em atendimento <small>toques nos dias 3, 6 e 10 · quem está em dia e qual toque faz o lead avançar</small></div><div class="tbl-wrap"><table class="t" id="dCad"></table></div><div class="tbl-wrap" style="margin-top:12px"><table class="t" id="dCadAv"></table></div><div class="pp-hint" style="margin-top:8px">O contato é marcado pelo vendedor no botão 📞 — o CRM não consegue confirmar se a mensagem foi enviada de fato. Muitos "respondeu" sem avanço de etapa é sinal para conversar com o vendedor.</div></div>
     <div class="panel"><div class="panel-t">🗂️ Forma de pagamento pretendida <small>leads que entraram no mês · o que o cliente sinalizou</small></div><div class="tbl-wrap"><table class="t" id="dPagInt"></table></div></div>
-    <div class="panel"><div class="panel-t">🚨 Precisa de atenção agora <small>sem contato há +24h e follow-ups atrasados</small></div><div class="alert-list" id="dAlertas"></div></div>
+    <div class="panel"><div class="panel-t">🚨 Precisa de atenção agora <small>sem contato há +24h e follow-ups atrasados</small></div><div class="alert-list" id="dAlertas"></div></div></div>
   </div></div>
 </div>
 
@@ -764,6 +791,14 @@ function reload(silencioso){
     S.leads=(r.leads||[]).map(normalizeLead);
     if(silencioso&&S.leads.length>antes)toast('🆕 '+(S.leads.length-antes)+' lead(s) novo(s) chegaram');S.movs=r.movs||[];S.contatos=r.contatos||[];renderMetaDia();
     fillVendSelects();renderBoard();if(S.view==='dash')renderDash();
+    S.deliveryPlans=r.entregas||null;
+    $('vbDelivery').classList.toggle('hidden',!S.deliveryPlans);
+    $('receiptTabs').classList.toggle('hidden',!S.deliveryPlans);
+    var pilotVendor=$('pilotReceiptVendor').value;
+    $('pilotReceiptVendor').innerHTML=$('dVend').innerHTML;
+    $('pilotReceiptVendor').value=pilotVendor;
+    if(S.view==='delivery')renderPilotDeliveries();
+    if(S.view==='dash'&&!$('pilotReceivables').classList.contains('hidden'))renderPilotReceivables();
     S.orc=null;if(S.view==='prod')renderProd();
   });
   if(!S.produtos.length)setProdutos(PRODUTOS_BASE);
@@ -788,9 +823,15 @@ function fillVendSelects(){
 }
 function setView(v){
   S.view=v;
+  $('vbDelivery').classList.toggle('on',v==='delivery');
+  $('deliveryView').classList.toggle('hidden',v!=='delivery');
+  if(v==='delivery')renderPilotDeliveries();
   $('vbKanban').classList.toggle('on',v==='kanban');$('vbFollow').classList.toggle('on',v==='follow');$('vbDash').classList.toggle('on',v==='dash');$('vbProd').classList.toggle('on',v==='prod');$('vbGame').classList.toggle('on',v==='game');
   $('kanbanView').classList.toggle('hidden',v!=='kanban');$('followView').classList.toggle('hidden',v!=='follow');$('dashView').classList.toggle('hidden',v!=='dash');$('prodView').classList.toggle('hidden',v!=='prod');$('gameView').classList.toggle('hidden',v!=='game');
-  if(v==='dash')renderDash();
+  if(v==='dash'){
+    if($('pilotReceivables').classList.contains('hidden'))renderDash();
+    else renderPilotReceivables();
+  }
   if(v==='prod')renderProd();
   if(v==='game')loadGame();
   if(v==='follow')renderFollow();
@@ -1289,6 +1330,7 @@ function openLead(id){
     +'<div class="sec-label">Anotações</div>'
     +'<div class="note-add"><input id="eNote" placeholder="Escreva o que aconteceu no contato…" onkeydown="if(event.key===\'Enter\')addNote(\''+esc(id)+'\')"><button class="btn btn-primary" onclick="addNote(\''+esc(id)+'\')">Anotar</button></div>'
     +'<div class="timeline" id="eNotes">'+notesHtml(l['Observações'])+'</div>'
+    +(st==='Fechado'&&S.deliveryPlans?'<div class="f">'+pilotEditButton(l,'Entrega e recebimentos')+'</div>':'')
     +'<div class="modal-actions">'
     +(podeExcluir(l)?'<button class="btn btn-red" style="flex:0 0 auto" onclick="delLead(\''+esc(id)+'\')">🗑️ Excluir lead</button>':'')
     +'<button class="btn" onclick="closeModal()">Fechar</button><button class="btn btn-primary" onclick="saveDetail(\''+esc(id)+'\')">💾 Salvar</button></div>',true);
@@ -1940,6 +1982,174 @@ function renderDash(){
   $('dAlertas').innerHTML=al.length?al.map(function(l){var u=urgOf(l);return '<div class="al" onclick="openLead(\''+esc(l['ID'])+'\')"><span>'+(u==='semcontato'?'⏰':'🔴')+'</span><b>'+esc(l['Nome Cliente'])+'</b><span class="c-muted">'+esc(l['Vendedor'])+'</span><span class="tag '+(u==='semcontato'?'red':'red')+'">'+(u==='semcontato'?'sem contato há '+daysSince(l['Criado em'])+'d':'atrasado desde '+dBR(l['Próximo Contato']))+'</span></div>';}).join(''):'<div class="empty">Tudo em dia. ✅</div>';
 }
 
+// ================== ENTREGAS E RECEBIMENTOS ==================
+function pilotToday(){
+  return new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'}).format(new Date());
+}
+function pilotNextBusinessDay(value){
+  var day=new Date(value+'T12:00:00Z');
+  do {day.setUTCDate(day.getUTCDate()+1);} while(day.getUTCDay()===0||day.getUTCDay()===6);
+  return day.toISOString().slice(0,10);
+}
+function pilotEntries(){
+  var saved=S.deliveryPlans||{};
+  return S.leads.filter(function(lead){return lead['Status']==='Fechado';}).map(function(lead){
+    return {lead:lead,plan:saved[lead['ID']]};
+  });
+}
+function pilotDue(receipt,plan){
+  return receipt.method==='Cartão' ? pilotNextBusinessDay(receipt.date)
+    : receipt.method==='Na entrega' ? (plan.status==='Cancelada'?'':plan.date) : receipt.date;
+}
+function pilotBalance(receipt){return receipt.amount-(receipt.paid||0);}
+function pilotTable(headers,rows){
+  if(!rows.length)return '<p class="empty">Nenhum registro para esta seleção.</p>';
+  return '<div class="tbl-wrap"><table class="t"><thead><tr>'+headers.map(function(label){
+    return '<th>'+esc(label)+'</th>';
+  }).join('')+'</tr></thead><tbody>'+rows.map(function(row){
+    return '<tr>'+row.map(function(cell){return '<td>'+cell+'</td>';}).join('')+'</tr>';
+  }).join('')+'</tbody></table></div>';
+}
+function pilotEditButton(lead,label){
+  return '<button class="btn" data-lead="'+esc(lead['ID'])+'" onclick="openPilotPlan(this.dataset.lead)">'+esc(label)+'</button>';
+}
+function renderPilotDeliveries(){
+  var date=$('pilotDeliveryDate').value;
+  var entries=pilotEntries();
+  var rows=entries.filter(function(entry){
+    return !date || (entry.plan && entry.plan.date===date);
+  }).sort(function(a,b){
+    return (a.plan?.date||'9999').localeCompare(b.plan?.date||'9999');
+  }).map(function(entry){
+    var plan=entry.plan||{};
+    return [esc(entry.lead['Nome Cliente']),esc(plan.date||'Sem previsão'),esc(plan.city||entry.lead['Cidade']),
+      esc(plan.date?plan.status:'A agendar'),pilotEditButton(entry.lead,plan.date?'Editar':'Agendar')];
+  });
+  $('pilotDeliveryRows').innerHTML=pilotTable(['Cliente','Previsão','Cidade','Entrega','Ação'],rows);
+}
+function pilotPaymentInput(receipt){
+  var line=document.createElement('fieldset');
+  line.className='panel';
+  line.innerHTML='<legend>Recebimento</legend><div class="grid2">'
+    +'<label>Condição<select name="method"><option>Na entrega</option><option>Cartão</option><option>Data fixa</option></select></label>'
+    +'<label><span data-date-label>Data prevista</span><input name="date" type="date"></label>'
+    +'<label>Valor previsto (R$)<input name="amount" type="number" min="0.01" step="0.01" required></label>'
+    +'<label>Valor já recebido (R$)<input name="paid" type="number" min="0" step="0.01"></label>'
+    +'<label>Data da baixa<input name="paidDate" type="date"></label>'
+    +'<div><button type="button" class="btn" data-remove>Remover lançamento</button></div></div>';
+  var input=function(name){return line.querySelector('[name="'+name+'"]');};
+  var method=input('method');
+  method.value=receipt.method||'Na entrega';
+  input('date').value=receipt.date||'';
+  input('amount').value=receipt.amount?receipt.amount/100:'';
+  input('paid').value=receipt.paid?receipt.paid/100:'';
+  input('paidDate').value=receipt.paidDate||'';
+  function updateDate(){
+    var date=input('date');
+    date.disabled=method.value==='Na entrega';
+    date.required=!date.disabled;
+    line.querySelector('[data-date-label]').textContent=method.value==='Cartão'
+      ? 'Data da transação (repasse D+1)' : date.disabled ? 'Usa a previsão de entrega' : 'Data prevista';
+  }
+  method.addEventListener('change',updateDate);
+  line.querySelector('[data-remove]').addEventListener('click',function(){line.remove();});
+  updateDate();
+  $('pilotPayments').appendChild(line);
+}
+function openPilotPlan(id){
+  var lead=getLead(id);
+  if(!lead||lead['Status']!=='Fechado')return;
+  var saved=S.deliveryPlans||{};
+  var plan=saved[id]||{city:lead['Cidade'],receipts:[]};
+  modal('<h3>Entrega e recebimentos</h3><p class="sub">'+esc(lead['Nome Cliente'])+' · '+R$(lead['Valor Fechado'])+'</p>'
+    +'<form id="pilotForm"><div class="grid2">'
+    +'<label>Previsão de entrega<input name="delivery" type="date" value="'+esc(plan.date)+'"></label>'
+    +'<label>Cidade<input name="city" value="'+esc(plan.city)+'"></label>'
+    +'<label>Turno ou rota<input name="route" value="'+esc(plan.route)+'"></label>'
+    +'<label>Entrega<select name="status"><option>Agendada</option><option>Em rota</option><option>Entregue</option><option>Cancelada</option></select></label>'
+    +'<label>Endereço<input name="address" value="'+esc(plan.address)+'"></label></div>'
+    +'<div class="sec-label">Recebimentos do pedido</div><div id="pilotPayments"></div>'
+    +'<button type="button" class="btn" onclick="pilotPaymentInput({})">+ Adicionar recebimento</button>'
+    +'<div class="modal-actions"><button type="button" class="btn" onclick="closeModal()">Voltar</button>'
+    +'<button class="btn btn-primary" type="submit">Salvar previsão</button></div></form>',true);
+  var form=$('pilotForm');
+  form.elements.status.value=plan.status||'Agendada';
+  plan.receipts.forEach(pilotPaymentInput);
+  form.addEventListener('submit',async function(event){
+    event.preventDefault();
+    var values=form.elements;
+    var receipts=Array.from($('pilotPayments').querySelectorAll('fieldset')).map(function(line){
+      function value(name){return line.querySelector('[name="'+name+'"]').value;}
+      return {method:value('method'),date:value('method')==='Na entrega'?'':value('date'),
+        amount:Math.round(Number(value('amount'))*100),paid:Math.round(Number(value('paid'))*100),
+        paidDate:value('paidDate')};
+    });
+    if(receipts.some(function(r){return r.paid>r.amount||Boolean(r.paid)!==Boolean(r.paidDate)||r.paidDate>pilotToday();})){
+      return toast('Confira o valor recebido e a data da baixa.');
+    }
+    if(receipts.some(function(r){return r.method==='Na entrega';})&&!values.delivery.value){
+      return toast('Informe uma previsão de entrega para a cobrança na entrega.');
+    }
+    if(receipts.reduce(function(total,r){return total+r.amount;},0)>Math.round(lead['Valor Fechado']*100)){
+      return toast('Os recebimentos ultrapassam o valor fechado da venda.');
+    }
+    var submit=form.querySelector('[type="submit"]');
+    submit.disabled=true;
+    var result=await api('salvarEntregaCRM',{id:id,version:plan.version||0,
+      plan:{date:values.delivery.value,city:values.city.value.trim(),route:values.route.value.trim(),
+        status:values.status.value,address:values.address.value.trim(),receipts:receipts}});
+    submit.disabled=false;
+    if(!result.ok){
+      if(result.conflict)reload();
+      return toast(result.error||'Não foi possível salvar.');
+    }
+    S.deliveryPlans[id]=result.plan;
+    if($('pilotForm')!==form)return;
+    closeModal();
+    if(S.view==='delivery')renderPilotDeliveries();
+    if(S.view==='dash'&&!$('pilotReceivables').classList.contains('hidden'))renderPilotReceivables();
+    toast('Previsão salva');
+  });
+}
+function pilotDashboard(receivables){
+  $('pilotCommercial').classList.toggle('hidden',receivables);
+  $('pilotReceivables').classList.toggle('hidden',!receivables);
+  $('pilotCommercialTab').setAttribute('aria-pressed',String(!receivables));
+  $('pilotReceivablesTab').setAttribute('aria-pressed',String(receivables));
+  if(receivables)renderPilotReceivables();
+}
+function renderPilotReceivables(){
+  if(!isGestao())return;
+  var day=$('pilotReceiptDate').value||pilotToday();
+  var kind=$('pilotReceiptFilter').value;
+  var totals={previsto:0,recebido:0,aberto:0,atraso:0};
+  var rows=[];
+  pilotEntries().forEach(function(entry){
+    if(!entry.plan)return;
+    var selectedVendor=$('pilotReceiptVendor').value;
+    if(selectedVendor&&entry.lead['Vendedor']!==selectedVendor)return;
+    var totalPaid=entry.plan.receipts.reduce(function(total,r){return total+r.paid;},0);
+    var status=totalPaid===0?'A receber':totalPaid>=Math.round(entry.lead['Valor Fechado']*100)?'Pago':'Parcialmente pago';
+    entry.plan.receipts.forEach(function(receipt){
+      if($('pilotOnlyDelivery').checked&&receipt.method!=='Na entrega')return;
+      var due=pilotDue(receipt,entry.plan);
+      var balance=pilotBalance(receipt);
+      var amounts={previsto:due===day?receipt.amount:0,recebido:receipt.paidDate===day?receipt.paid:0,
+        aberto:due===day?balance:0,atraso:due&&due<day?balance:0};
+      Object.keys(totals).forEach(function(key){totals[key]+=amounts[key];});
+      if(amounts[kind]){
+        rows.push([esc(entry.lead['Nome Cliente']),esc(entry.lead['Vendedor']),esc(receipt.method),
+          esc(due||'—'),R$(amounts[kind]/100),esc(status),pilotEditButton(entry.lead,'Abrir')]);
+      }
+    });
+  });
+  var labels={previsto:'Previsto no dia',recebido:'Recebido no dia',aberto:'Falta receber no dia',atraso:'Em atraso'};
+  $('pilotReceiptTotals').innerHTML=Object.keys(labels).map(function(key){
+    return '<button type="button" class="btn" aria-pressed="'+(kind===key)+'" onclick="document.getElementById(\'pilotReceiptFilter\').value=\''+key+'\';renderPilotReceivables()">'+labels[key]+' · '+R$(totals[key]/100)+'</button>';
+  }).join(' ');
+  $('pilotReceiptRows').innerHTML=pilotTable(['Cliente','Vendedor','Condição','Previsão','Valor','Situação do pedido','Ação'],rows);
+}
+$('pilotReceiptDate').value=pilotToday();
 initLogin();
 </script>
 </body>
